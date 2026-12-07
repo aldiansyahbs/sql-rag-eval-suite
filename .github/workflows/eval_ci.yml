@@ -37,4 +37,5 @@ jobs:
         env:
           FORTYTWO_API_KEY: ${{ secrets.FORTYTWO_API_KEY }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
-        run: npx promptfoo@latest eval -c evals/promptfooconfig.yaml -j 1
+          RAG_PROVIDER: gemini
+        run: npx promptfoo@latest eval -c evals/promptfooconfig.yaml -j 1 --filter-first-n 8

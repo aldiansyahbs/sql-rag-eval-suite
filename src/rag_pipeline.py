@@ -21,8 +21,10 @@ ROOT = Path(__file__).resolve().parents[1]
 ENV_FILE = Path(__file__).resolve().parents[1] / ".env"
 DOCS_DIR = ROOT / "docs"
 MODEL = "deepseek/deepseek-v4.1-flash-1017:free"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
 TOP_K = 4
-MIN_INTERVAL = 6.2
+MIN_INTERVAL = 4.2
+FORTYTWO_MIN_INTERVAL = 6.2
 RETRY_DELAYS = (5, 12, 25, 45)
 _TOKEN_RE = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*|\d+(?:\.\d+)?")
 
@@ -30,9 +32,10 @@ load_dotenv(ENV_FILE)
 FORTYTWO_API_KEY = os.getenv("FORTYTWO_API_KEY")
 
 _client: Any = None
+_gemini_client: Any = None
 _client_lock = threading.Lock()
 _rate_lock = threading.Lock()
-_last_request_start = 0.0
+_last_request_start = {"fortytwo": 0.0, "gemini": 0.0}
 
 
 def _split_markdown(text: str, source: str) -> list[tuple[str, str]]:
@@ -134,6 +137,21 @@ def _get_client() -> Any:
     return _client
 
 
+def _get_gemini_client() -> Any:
+    """Create the Gemini client only when Gemini is selected for generation."""
+    global _gemini_client
+    if _gemini_client is None:
+        with _client_lock:
+            if _gemini_client is None:
+                api_key = os.getenv("GOOGLE_API_KEY")
+                if not api_key:
+                    raise ValueError("Set GOOGLE_API_KEY to use RAG_PROVIDER=gemini")
+                from google import genai
+
+                _gemini_client = genai.Client(api_key=api_key)
+    return _gemini_client
+
+
 def _reset_client() -> None:
     """Discard stale HTTP connections so the next retry creates a fresh client."""
     global _client
@@ -147,15 +165,15 @@ def _reset_client() -> None:
                 pass
 
 
-def _wait_for_request_slot() -> None:
-    """Enforce a shared per-process minimum interval between request starts."""
-    global _last_request_start
+def _wait_for_request_slot(provider: str) -> None:
+    """Enforce a per-provider minimum interval between request starts."""
     with _rate_lock:
         now = time.monotonic()
-        remaining = MIN_INTERVAL - (now - _last_request_start)
+        interval = MIN_INTERVAL if provider == "gemini" else FORTYTWO_MIN_INTERVAL
+        remaining = interval - (now - _last_request_start[provider])
         if remaining > 0:
             time.sleep(remaining)
-        _last_request_start = time.monotonic()
+        _last_request_start[provider] = time.monotonic()
 
 
 def _is_read_only_select(sql: str) -> bool:
@@ -178,9 +196,13 @@ def call_api(prompt: str, options: dict[str, Any], context: dict[str, Any]) -> d
     del context
     config = options.get("config", {}) if isinstance(options, dict) else {}
     mode = config.get("mode", "baseline")
+    rag_provider = os.getenv("RAG_PROVIDER", "fortytwo").strip().lower()
+    if rag_provider not in {"fortytwo", "gemini"}:
+        raise ValueError("RAG_PROVIDER must be 'fortytwo' or 'gemini'")
     if mode not in {"baseline", "strict", "judge"}:
         raise ValueError("options['config']['mode'] must be 'baseline', 'strict', or 'judge'")
 
+    system_prompt = None
     if mode == "judge":
         messages = [{"role": "user", "content": prompt}]
         temperature, max_tokens = 0.0, 300
@@ -217,47 +239,65 @@ def call_api(prompt: str, options: dict[str, Any], context: dict[str, Any]) -> d
         ]
         max_tokens = 512
 
-    from openai import (
-        APIConnectionError,
-        APITimeoutError,
-        InternalServerError,
-        RateLimitError,
-    )
+    if rag_provider == "gemini":
+        from google.genai import types
 
-    retryable_errors = (
-        APIConnectionError,
-        APITimeoutError,
-        RateLimitError,
-        InternalServerError,
-        OSError,
-    )
-    response_text = ""
-    for attempt in range(len(RETRY_DELAYS) + 1):
-        _wait_for_request_slot()
-        print(f"[RAG:{mode}] calling Fortytwo...", file=sys.stderr, flush=True)
-        try:
-            client = _get_client()
-            result = client.chat.completions.create(
-                model=MODEL,
-                messages=messages,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                reasoning_effort="none",
-            )
-            response_text = result.choices[0].message.content or ""
-            break
-        except retryable_errors as error:
-            if isinstance(error, (APIConnectionError, OSError)):
-                _reset_client()
-            if attempt == len(RETRY_DELAYS):
-                raise
-            delay = RETRY_DELAYS[attempt]
-            print(
-                f"[RAG:{mode}] retrying in {delay}s after {type(error).__name__}",
-                file=sys.stderr,
-                flush=True,
-            )
-            time.sleep(delay)
+        gemini_client = _get_gemini_client()
+        _wait_for_request_slot("gemini")
+        print(f"[RAG:{mode}] calling Gemini...", file=sys.stderr, flush=True)
+        generation_config = types.GenerateContentConfig(
+            temperature=temperature,
+            max_output_tokens=max_tokens,
+            system_instruction=system_prompt,
+        )
+        user_content = prompt if mode == "judge" else messages[-1]["content"]
+        result = gemini_client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=user_content,
+            config=generation_config,
+        )
+        response_text = result.text or ""
+    else:
+        from openai import (
+            APIConnectionError,
+            APITimeoutError,
+            InternalServerError,
+            RateLimitError,
+        )
+
+        retryable_errors = (
+            APIConnectionError,
+            APITimeoutError,
+            RateLimitError,
+            InternalServerError,
+            OSError,
+        )
+        for attempt in range(len(RETRY_DELAYS) + 1):
+            _wait_for_request_slot("fortytwo")
+            print(f"[RAG:{mode}] calling Fortytwo...", file=sys.stderr, flush=True)
+            try:
+                client = _get_client()
+                result = client.chat.completions.create(
+                    model=MODEL,
+                    messages=messages,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    reasoning_effort="none",
+                )
+                response_text = result.choices[0].message.content or ""
+                break
+            except retryable_errors as error:
+                if isinstance(error, (APIConnectionError, OSError)):
+                    _reset_client()
+                if attempt == len(RETRY_DELAYS):
+                    raise
+                delay = RETRY_DELAYS[attempt]
+                print(
+                    f"[RAG:{mode}] retrying in {delay}s after {type(error).__name__}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                time.sleep(delay)
 
     if mode == "strict":
         has_sql, valid_sql = _contains_sql_code(response_text)

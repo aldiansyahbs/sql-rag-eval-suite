@@ -1,4 +1,5 @@
 openai
+google-genai
 sqlglot
 pyyaml
 python-dotenv
