@@ -23,7 +23,7 @@ DOCS_DIR = ROOT / "docs"
 MODEL = "deepseek/deepseek-v4.1-flash-1017:free"
 TOP_K = 4
 MIN_INTERVAL = 6.2
-RETRY_DELAYS = (8, 15, 30)
+RETRY_DELAYS = (5, 12, 25, 45)
 _TOKEN_RE = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*|\d+(?:\.\d+)?")
 
 load_dotenv(ENV_FILE)
@@ -134,6 +134,20 @@ def _get_client() -> Any:
     return _client
 
 
+def _reset_client() -> None:
+    """Discard stale HTTP connections and replace the client after a drop."""
+    global _client
+    with _client_lock:
+        previous_client = _client
+        _client = None
+        if previous_client is not None:
+            try:
+                previous_client.close()
+            except Exception:
+                pass
+    _get_client()
+
+
 def _wait_for_request_slot() -> None:
     """Enforce a shared per-process minimum interval between request starts."""
     global _last_request_start
@@ -145,11 +159,20 @@ def _wait_for_request_slot() -> None:
         _last_request_start = time.monotonic()
 
 
+def _is_connection_error(error: Exception) -> bool:
+    import httpx
+    from openai import APIConnectionError
+
+    return isinstance(error, (APIConnectionError, httpx.ConnectError, httpx.ReadError))
+
+
 def _is_retryable(error: Exception) -> bool:
     status = getattr(error, "status_code", None) or getattr(error, "code", None)
     message = str(error).lower()
     error_type = type(error).__name__.lower()
     return (
+        _is_connection_error(error)
+        or
         status in (429, 503, "429", "503")
         or "429" in message
         or "503" in message
@@ -234,6 +257,9 @@ def call_api(prompt: str, options: dict[str, Any], context: dict[str, Any]) -> d
             response_text = result.choices[0].message.content or ""
             break
         except Exception as error:
+            connection_error = _is_connection_error(error)
+            if connection_error:
+                _reset_client()
             if not _is_retryable(error) or attempt == len(RETRY_DELAYS):
                 raise
             delay = RETRY_DELAYS[attempt]
