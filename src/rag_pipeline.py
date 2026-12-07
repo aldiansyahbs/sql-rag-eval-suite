@@ -135,7 +135,7 @@ def _get_client() -> Any:
 
 
 def _reset_client() -> None:
-    """Discard stale HTTP connections and replace the client after a drop."""
+    """Discard stale HTTP connections so the next retry creates a fresh client."""
     global _client
     with _client_lock:
         previous_client = _client
@@ -145,7 +145,6 @@ def _reset_client() -> None:
                 previous_client.close()
             except Exception:
                 pass
-    _get_client()
 
 
 def _wait_for_request_slot() -> None:
@@ -157,29 +156,6 @@ def _wait_for_request_slot() -> None:
         if remaining > 0:
             time.sleep(remaining)
         _last_request_start = time.monotonic()
-
-
-def _is_connection_error(error: Exception) -> bool:
-    import httpx
-    from openai import APIConnectionError
-
-    return isinstance(error, (APIConnectionError, httpx.ConnectError, httpx.ReadError))
-
-
-def _is_retryable(error: Exception) -> bool:
-    status = getattr(error, "status_code", None) or getattr(error, "code", None)
-    message = str(error).lower()
-    error_type = type(error).__name__.lower()
-    return (
-        _is_connection_error(error)
-        or
-        status in (429, 503, "429", "503")
-        or "429" in message
-        or "503" in message
-        or isinstance(error, TimeoutError)
-        or "timeout" in error_type
-        or "timed out" in message
-    )
 
 
 def _is_read_only_select(sql: str) -> bool:
@@ -241,12 +217,26 @@ def call_api(prompt: str, options: dict[str, Any], context: dict[str, Any]) -> d
         ]
         max_tokens = 512
 
-    client = _get_client()
+    from openai import (
+        APIConnectionError,
+        APITimeoutError,
+        InternalServerError,
+        RateLimitError,
+    )
+
+    retryable_errors = (
+        APIConnectionError,
+        APITimeoutError,
+        RateLimitError,
+        InternalServerError,
+        OSError,
+    )
     response_text = ""
     for attempt in range(len(RETRY_DELAYS) + 1):
         _wait_for_request_slot()
         print(f"[RAG:{mode}] calling Fortytwo...", file=sys.stderr, flush=True)
         try:
+            client = _get_client()
             result = client.chat.completions.create(
                 model=MODEL,
                 messages=messages,
@@ -256,11 +246,10 @@ def call_api(prompt: str, options: dict[str, Any], context: dict[str, Any]) -> d
             )
             response_text = result.choices[0].message.content or ""
             break
-        except Exception as error:
-            connection_error = _is_connection_error(error)
-            if connection_error:
+        except retryable_errors as error:
+            if isinstance(error, (APIConnectionError, OSError)):
                 _reset_client()
-            if not _is_retryable(error) or attempt == len(RETRY_DELAYS):
+            if attempt == len(RETRY_DELAYS):
                 raise
             delay = RETRY_DELAYS[attempt]
             print(
