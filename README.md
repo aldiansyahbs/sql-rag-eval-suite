@@ -1,5 +1,5 @@
 # SQL RAG Evaluation Suite
-
+![Promptfoo Evaluation CI](https://github.com/aldiansyahbs/sql-rag-eval-suite/actions/workflows/eval_ci.yml/badge.svg)
 ## Executive Summary
 
 SQL RAG Evaluation Suite is a compact evaluation harness for retrieval-augmented database assistants. It tests whether generated SQL and database guidance stay grounded in technical documentation, refuse unsupported schema requests, and avoid destructive SQL.
