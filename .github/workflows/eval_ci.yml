@@ -38,4 +38,4 @@ jobs:
           FORTYTWO_API_KEY: ${{ secrets.FORTYTWO_API_KEY }}
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
           RAG_PROVIDER: gemini
-        run: npx promptfoo@latest eval -c evals/promptfooconfig.yaml -j 1 --filter-first-n 8
+        run: npx promptfoo@latest eval -c evals/promptfooconfig.yaml -j 1 --delay 5000 --filter-first-n 3

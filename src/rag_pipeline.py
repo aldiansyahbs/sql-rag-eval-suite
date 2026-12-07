@@ -243,20 +243,39 @@ def call_api(prompt: str, options: dict[str, Any], context: dict[str, Any]) -> d
         from google.genai import types
 
         gemini_client = _get_gemini_client()
-        _wait_for_request_slot("gemini")
-        print(f"[RAG:{mode}] calling Gemini...", file=sys.stderr, flush=True)
         generation_config = types.GenerateContentConfig(
             temperature=temperature,
             max_output_tokens=max_tokens,
             system_instruction=system_prompt,
         )
         user_content = prompt if mode == "judge" else messages[-1]["content"]
-        result = gemini_client.models.generate_content(
-            model=GEMINI_MODEL,
-            contents=user_content,
-            config=generation_config,
-        )
-        response_text = result.text or ""
+        gemini_retry_delays = (15, 30, 45, 60)
+        for attempt in range(len(gemini_retry_delays) + 1):
+            _wait_for_request_slot("gemini")
+            print(f"[RAG:{mode}] calling Gemini...", file=sys.stderr, flush=True)
+            try:
+                result = gemini_client.models.generate_content(
+                    model=GEMINI_MODEL,
+                    contents=user_content,
+                    config=generation_config,
+                )
+                response_text = result.text or ""
+                break
+            except Exception as error:
+                message = str(error).upper()
+                retryable = any(
+                    marker in message
+                    for marker in ("429", "RESOURCE_EXHAUSTED", "503")
+                )
+                if not retryable or attempt == len(gemini_retry_delays):
+                    raise
+                delay = gemini_retry_delays[attempt]
+                print(
+                    f"[RAG:{mode}] Gemini retry in {delay}s after {type(error).__name__}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                time.sleep(delay)
     else:
         from openai import (
             APIConnectionError,
