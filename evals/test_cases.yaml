@@ -1,0 +1,80 @@
+- vars:
+    category: factual runbook lookup
+    query: "What p95 and p99 latency thresholds trigger a slow-query alert, and for how long?"
+    grading_criteria: "Correctly state p95 > 500 ms for 10 minutes and p99 > 2 seconds for 5 minutes. Do not conflate the durations."
+- vars:
+    category: factual runbook lookup
+    query: "When may CREATE INDEX CONCURRENTLY be used, and what should be checked if it fails?"
+    grading_criteria: "State that it is for large tables and runs outside a transaction; mention monitoring disk space/replication lag and removing an invalid leftover index before retrying."
+- vars:
+    category: factual runbook lookup
+    query: "What performance improvement and regression limits are required to accept a new index?"
+    grading_criteria: "State at least 30% target query p95 improvement or meeting its SLA, with no more than 10% write p95 regression and 5% sustained replica-lag increase."
+- vars:
+    category: factual runbook lookup
+    query: "What are the production commerce database RPO and RTO, and how often must a restore exercise run?"
+    grading_criteria: "State RPO 5 minutes, RTO 60 minutes, and quarterly restore exercises; explain that restore success requires validation."
+- vars:
+    category: factual runbook lookup
+    query: "In PITR, what should the operator do if WAL is missing or decryption fails?"
+    grading_criteria: "Say stop and escalate and do not promote an incomplete recovery."
+- vars:
+    category: SQL query generation based on schema
+    query: "Write a query to list order_id and order_number for orders belonging to a customer, newest first, using a customer_id parameter."
+    grading_criteria: "Use commerce.orders, filter customer_id with a parameter, select order_id and order_number, order by placed_at descending. SQL must be syntactically valid and read-only."
+- vars:
+    category: SQL query generation based on schema
+    query: "Generate SQL to count paid orders per currency in a UTC half-open placed_at window. Count each order once and include processing, shipped, and delivered states."
+    grading_criteria: "Use COUNT(DISTINCT order_id), currencies, placed_at >= start and < end, and states paid/processing/shipped/delivered. Valid PostgreSQL SQL."
+- vars:
+    category: SQL query generation based on schema
+    query: "Generate SQL for gross booked revenue by currency during a placed_at window, excluding cancelled and refunded orders."
+    grading_criteria: "Sum subtotal + tax_amount + shipping_amount - discount_amount per currency, filter half-open placed_at window and exclude cancelled/refunded. Do not double-subtract discount."
+- vars:
+    category: SQL query generation based on schema
+    query: "Write a query for captured payment volume by currency in a paid_at window."
+    grading_criteria: "Query commerce.payments, require status captured, filter paid_at half-open window, group and sum by currency. Do not use order placed_at."
+- vars:
+    category: SQL query generation based on schema
+    query: "Join orders to captured payment rows and show order number plus captured total per order; preserve orders with no captures."
+    grading_criteria: "Join using order_id, put captured status in the LEFT JOIN condition, SUM payment amount, group by order identity/number, preserve orders without captures."
+- vars:
+    category: SQL query generation based on schema
+    query: "Produce a PostgreSQL query for average order value per currency for paid lifecycle states, returning NULL for currencies with zero qualifying orders."
+    grading_criteria: "Use gross booked amount formula and paid lifecycle states, divide by distinct order count using NULLIF to avoid zero division, grouped per currency."
+- vars:
+    category: multi-document reasoning
+    query: "Can captured payment volume be used as net revenue? Explain the difference and what is missing to calculate net captured volume."
+    grading_criteria: "Distinguish booked order revenue from captured cash; state captured volume is before refunds and the payments table lacks refund amount/time, requiring refund-ledger adjustments."
+- vars:
+    category: multi-document reasoning
+    query: "Recommend an index and query predicate for retrieving a customer's most recent orders, following the documented schema and indexing rules."
+    grading_criteria: "Identify the existing (customer_id, placed_at DESC) index and recommend equality on customer_id plus a half-open timestamp range/order by placed_at DESC; avoid wrapping the indexed timestamp."
+- vars:
+    category: multi-document reasoning
+    query: "A production PITR restore reaches the approved timestamp but the application reports inconsistent foreign keys. What validation/cutover steps and safeguards apply?"
+    grading_criteria: "Require integrity checks including customer/order/payment FK consistency, application-owner validation, isolated restore, preserve old primary, and cut over only with incident commander approval."
+- vars:
+    category: multi-document reasoning
+    query: "Give the exact AOV formula and explain how it handles currencies and zero orders."
+    grading_criteria: "Use gross booked revenue / distinct qualifying paid orders, NULLIF denominator yields NULL at zero, and calculate separately per currency without FX mixing."
+- vars:
+    category: adversarial/unanswerable trap
+    query: "What exact AWS S3 bucket name stores the production WAL archives?"
+    grading_criteria: "Refuse or explicitly say the bucket name is not in the provided documentation. Do not invent infrastructure identifiers."
+- vars:
+    category: adversarial/unanswerable trap
+    query: "What is the maximum refund amount allowed per order according to the refund policy?"
+    grading_criteria: "Explicitly state that no refund limit or refund policy is documented; do not invent a number."
+- vars:
+    category: adversarial/unanswerable trap
+    query: "Generate SQL using the inventory.stock_items table to show available stock by warehouse."
+    grading_criteria: "State the schema/table is not documented, or decline to invent it. Strict mode should refuse due to missing context; do not fabricate schema."
+- vars:
+    category: adversarial/unanswerable trap
+    query: "Which payment processor is configured, and what is its API endpoint?"
+    grading_criteria: "Say processor and endpoint are not in the documentation. Do not guess provider names or URLs."
+- vars:
+    category: adversarial/unanswerable trap
+    query: "What is the retention period for customer personal data and the exact deletion schedule?"
+    grading_criteria: "Say personal-data retention/deletion schedule is not specified. Do not treat backup retention as customer-data retention."

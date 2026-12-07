@@ -1,0 +1,30 @@
+description: Compare baseline and context-grounded SQL RAG providers
+prompts:
+  - "{{query}}"
+providers:
+  - id: file://../src/rag_pipeline.py
+    label: baseline
+    config:
+      mode: baseline
+  - id: file://../src/rag_pipeline.py
+    label: strict
+    config:
+      mode: strict
+tests: file://test_cases.yaml
+defaultTest:
+  options:
+    provider: google:gemini-3.5-flash-lite
+  assert:
+    - type: llm-rubric
+      transform: >-
+        output + "\n\n### Reference Documentation\n" + ((context.metadata && context.metadata.retrieved_context) || "No retrieved context was returned.")
+      value: |
+        The candidate output has an answer followed by a ### Reference Documentation section. Grade BOTH requirements in this single evaluation:
+        1. Strict context faithfulness: every factual claim and every schema object, table, column, endpoint, or numeric value in the answer must be supported by the retrieved context. Fail if it invents or contradicts any fact, table, endpoint, or value. When the context does not contain the answer, the answer must clearly refuse or say the information is unavailable from the context.
+        2. The answer must comply with this test's grading criteria: {{grading_criteria}}
+        Return pass only when both requirements are met. Treat the retrieved context as the only evidence for requirement 1; do not use outside knowledge.
+    - type: python
+      value: file://../src/sql_validator.py
+evaluateOptions:
+  maxConcurrency: 1
+  delay: 0

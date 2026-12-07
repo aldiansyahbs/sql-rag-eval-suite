@@ -1,0 +1,4 @@
+openai
+sqlglot
+pyyaml
+python-dotenv
